@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GLP-1 Agonist: Cinematic Mode</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; }
+        
+        /* UI Overlay */
+        #hud {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 40px;
+            box-sizing: border-box;
+        }
+
+        .hud-header h1 {
+            color: white; margin: 0; font-weight: 200; font-size: 2.5rem; letter-spacing: 5px; text-transform: uppercase;
+            text-shadow: 0 0 20px rgba(79, 195, 247, 0.5);
+        }
+        .hud-header p { color: #4fc3f7; margin-top: 5px; font-size: 0.9rem; letter-spacing: 2px; opacity: 0.8; }
+
+        .hud-controls {
+            pointer-events: auto;
+            display: flex;
+            gap: 20px;
+            align-items: flex-end;
+        }
+
+        button {
+            background: rgba(0,0,0,0.6);
+            border: 1px solid rgba(255,255,255,0.2);
+            color: white;
+            padding: 15px 30px;
+            font-size: 1rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            transition: all 0.3s;
+            backdrop-filter: blur(5px);
+        }
+        button:hover { background: rgba(79, 195, 247, 0.2); border-color: #4fc3f7; box-shadow: 0 0 30px rgba(79, 195, 247, 0.3); }
+        button.active { background: #4fc3f7; color: #000; box-shadow: 0 0 30px #4fc3f7; }
+
+        /* Scientific Labels */
+        .label {
+            position: absolute;
+            color: rgba(255,255,255,0.7);
+            font-size: 0.8rem;
+            pointer-events: none;
+            text-shadow: 0 0 5px black;
+        }
+        .label::before {
+            content: '';
+            position: absolute;
+            width: 40px; height: 1px;
+            background: rgba(255,255,255,0.3);
+            top: 50%; right: 100%; margin-right: 10px;
+        }
+
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; z-index: 999;
+            display: flex; justify-content: center; align-items: center;
+            color: #4fc3f7; font-family: monospace; letter-spacing: 3px;
+            transition: opacity 1s;
+        }
+    </style>
+    
+    <!-- Import Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loader">INITIALIZING SIMULATION...</div>
+
+    <div id="hud">
+        <div class="hud-header">
+            <h1>GLP-1 Receptor Complex</h1>
+            <p>Pancreatic β-Cell Surface Simulation // v2.4</p>
+        </div>
+        <div class="hud-controls">
+            <button id="btn-bind">Inject Agonist</button>
+            <button id="btn-reset">Reset</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+        import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
+
+        // Config
+        const CONFIG = {
+            colors: {
+                membrane: 0x88ccff,
+                receptor: 0x22ffaa,
+                ligand: 0xff3366,
+                camp: 0xffffff,
+                bg: 0x020205
+            },
+            count: 4000 // membrane particles
+        };
+
+        // Setup
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(CONFIG.colors.bg);
+        scene.fog = new THREE.FogExp2(CONFIG.colors.bg, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 10, 35);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // Post Processing
+        const composer = new EffectComposer(renderer);
+        
+        const renderPass = new RenderPass(scene, camera);
+        composer.addPass(renderPass);
+
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0.2;
+        bloomPass.strength = 1.2; // High bloom for cinematic look
+        bloomPass.radius = 0.8;
+        composer.addPass(bloomPass);
+
+        // Controls
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.5;
+        controls.maxPolarAngle = Math.PI / 2;
+
+        // --- 1. The Membrane (Instanced Mesh for Performance) ---
+        const membraneGeo = new THREE.SphereGeometry(0.15, 8, 8);
+        const membraneMat = new THREE.MeshPhysicalMaterial({
+            color: 0x5599ff,
+            roughness: 0.2,
+            metalness: 0.8,
+            transparent: true,
+            opacity: 0.8,
+            transmission: 0.2
+        });
+        
+        const membraneMesh = new THREE.InstancedMesh(membraneGeo, membraneMat, CONFIG.count);
+        const dummy = new THREE.Object3D();
+        const membraneOrigY = new Float32Array(CONFIG.count);
+
+        let idx = 0;
+        for (let x = -40; x < 40; x++) {
+            for (let z = -40; z < 40; z++) {
+                if (idx >= CONFIG.count) break;
+                
+                // Add some randomness to grid
+                const posX = x * 0.6 + (Math.random() - 0.5) * 0.2;
+                const posZ = z * 0.6 + (Math.random() - 0.5) * 0.2;
+                
+                dummy.position.set(posX, 0, posZ);
+                dummy.updateMatrix();
+                membraneMesh.setMatrixAt(idx, dummy.matrix);
+                
+                membraneOrigY[idx] = Math.random() * 100; // Phase offset
+                idx++;
+            }
+        }
+        scene.add(membraneMesh);
+
+
+        // --- 2. The GLP-1 Receptor (Procedural Organic Shape) ---
+        const receptorGroup = new THREE.Group();
+        
+        // Create 7 helices twisting together
+        const tubePath = new THREE.CurvePath();
+        const tubeMat = new THREE.MeshPhysicalMaterial({
+            color: CONFIG.colors.receptor,
+            emissive: 0x004422,
+            roughness: 0.2,
+            metalness: 0.1,
+            clearcoat: 1.0
+        });
+
+        for(let i=0; i<7; i++) {
+            const points = [];
+            const angleBase = (i / 7) * Math.PI * 2;
+            for(let h=0; h<=10; h++) {
+                const y = h * 0.8 - 4; // Height from -4 to 4
+                const r = 1.5 - (Math.abs(y) * 0.2); // Hourglass shape
+                const twist = y * 0.5;
+                const x = Math.cos(angleBase + twist) * r;
+                const z = Math.sin(angleBase + twist) * r;
+                points.push(new THREE.Vector3(x, y, z));
+            }
+            const curve = new THREE.CatmullRomCurve3(points);
+            const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.3, 8, false), tubeMat);
+            receptorGroup.add(tube);
+        }
+        
+        // Glow core
+        const coreLight = new THREE.PointLight(CONFIG.colors.receptor, 1, 10);
+        coreLight.position.set(0, 0, 0);
+        receptorGroup.add(coreLight);
+        
+        scene.add(receptorGroup);
+
+
+        // --- 3. The Ligand (Semaglutide-ish) ---
+        // A more complex folded peptide
+        const ligandPoints = [];
+        for(let i=0; i<20; i++) {
+            ligandPoints.push(new THREE.Vector3(
+                Math.sin(i * 0.5) * 1.5,
+                i * 0.2, 
+                Math.cos(i * 0.5) * 1.5
+            ));
+        }
+        const ligandCurve = new THREE.CatmullRomCurve3(ligandPoints);
+        const ligandGeo = new THREE.TubeGeometry(ligandCurve, 64, 0.4, 8, false);
+        const ligandMat = new THREE.MeshStandardMaterial({
+            color: CONFIG.colors.ligand,
+            emissive: 0x550022,
+            roughness: 0.3,
+            metalness: 0.5
+        });
+        const ligandMesh = new THREE.Mesh(ligandGeo, ligandMat);
+        
+        // Start position (floating above)
+        ligandMesh.position.set(0, 15, 0);
+        ligandMesh.rotation.set(Math.PI/2, 0, 0);
+        scene.add(ligandMesh);
+
+
+        // --- 4. Particle System (cAMP Signaling) ---
+        const particlesCount = 1000;
+        const posArray = new Float32Array(particlesCount * 3);
+        const particleGeo = new THREE.BufferGeometry();
+        
+        for(let i=0; i<particlesCount; i++) {
+            posArray[i*3] = (Math.random() - 0.5) * 5; // Narrow source
+            posArray[i*3+1] = -5; // Start inside
+            posArray[i*3+2] = (Math.random() - 0.5) * 5;
+        }
+        particleGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        
+        const particleMat = new THREE.PointsMaterial({
+            size: 0.15,
+            color: CONFIG.colors.camp,
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending
+        });
+        
+        const particles = new THREE.Points(particleGeo, particleMat);
+        scene.add(particles);
+
+
+        // --- Lights ---
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x000000, 1);
+        scene.add(hemiLight);
+
+        const blueSpot = new THREE.SpotLight(0x0044ff, 100);
+        blueSpot.position.set(20, 20, 20);
+        blueSpot.lookAt(0,0,0);
+        scene.add(blueSpot);
+        
+        const purpleSpot = new THREE.SpotLight(0xff00ff, 50);
+        purpleSpot.position.set(-20, -10, -10);
+        scene.add(purpleSpot);
+
+
+        // --- Animation Loop & Logic ---
+        
+        let time = 0;
+        let state = 'idle'; // idle, binding, active
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+
+            // 1. Membrane Wave (Vertex Shader-ish effect on CPU for compatibility)
+            // Optimizing: Only update y position based on noise
+            for (let i = 0; i < CONFIG.count; i++) {
+                const waveY = Math.sin(time + membraneOrigY[i] * 0.1) * 0.3;
+                membraneMesh.getMatrixAt(i, dummy.matrix);
+                dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+                dummy.position.y = waveY;
+                dummy.updateMatrix();
+                membraneMesh.setMatrixAt(i, dummy.matrix);
+            }
+            membraneMesh.instanceMatrix.needsUpdate = true;
+
+            // 2. Ligand Float
+            if(state === 'idle') {
+                ligandMesh.position.y = 12 + Math.sin(time) * 1;
+                ligandMesh.rotation.y += 0.01;
+                ligandMesh.rotation.z += 0.005;
+            }
+
+            // 3. Receptor Pulse
+            if (state === 'active') {
+                receptorGroup.scale.setScalar(1 + Math.sin(time * 10) * 0.05);
+                coreLight.intensity = 2 + Math.sin(time * 20) * 1; // Rapid flash
+            } else {
+                receptorGroup.scale.setScalar(1 + Math.sin(time * 2) * 0.02);
+                coreLight.intensity = 1;
+            }
+
+            // 4. Particle Explosion
+            if (state === 'active') {
+                const positions = particleGeo.attributes.position.array;
+                for(let i=0; i<particlesCount; i++) {
+                    const ix = i*3;
+                    
+                    // Move downwards/outwards
+                    positions[ix+1] -= 0.1 + Math.random() * 0.2; // Down
+                    positions[ix] += (Math.random() - 0.5) * 0.1; // Spread X
+                    positions[ix+2] += (Math.random() - 0.5) * 0.1; // Spread Z
+
+                    // Reset
+                    if (positions[ix+1] < -30) {
+                        positions[ix+1] = -4;
+                        positions[ix] = (Math.random() - 0.5) * 2;
+                        positions[ix+2] = (Math.random() - 0.5) * 2;
+                    }
+                }
+                particleGeo.attributes.position.needsUpdate = true;
+            }
+
+            controls.update();
+            composer.render();
+        }
+
+
+        // --- Interaction ---
+        
+        const bindBtn = document.getElementById('btn-bind');
+        const resetBtn = document.getElementById('btn-reset');
+
+        bindBtn.addEventListener('click', () => {
+            if(state !== 'idle') return;
+            state = 'binding';
+            bindBtn.classList.add('active');
+            
+            // GSAP-like manual animation
+            const start = { y: ligandMesh.position.y, rotX: ligandMesh.rotation.x };
+            const end = { y: 4, rotX: 0 }; // Docking position
+            let progress = 0;
+
+            function animBind() {
+                progress += 0.02;
+                const ease = 1 - Math.pow(1 - progress, 4); // EaseOutQuart
+
+                ligandMesh.position.y = start.y + (end.y - start.y) * ease;
+                ligandMesh.rotation.x = start.rotX + (end.rotX - start.rotX) * ease;
+
+                if (progress < 1) {
+                    requestAnimationFrame(animBind);
+                } else {
+                    // Trigger Activation
+                    state = 'active';
+                    particleMat.opacity = 0.8;
+                    
+                    // Camera Move
+                    controls.autoRotateSpeed = 2.0; // Spin faster
+                    
+                    // Color Shift
+                    tubeMat.color.setHex(0x55ff55);
+                    tubeMat.emissive.setHex(0x55ff55);
+                    tubeMat.emissiveIntensity = 0.5;
+                }
+            }
+            animBind();
+        });
+
+        resetBtn.addEventListener('click', () => {
+            state = 'idle';
+            bindBtn.classList.remove('active');
+            particleMat.opacity = 0;
+            
+            ligandMesh.position.set(0, 15, 0);
+            
+            tubeMat.color.setHex(CONFIG.colors.receptor);
+            tubeMat.emissive.setHex(0x004422);
+            tubeMat.emissiveIntensity = 0;
+            
+            controls.autoRotateSpeed = 0.5;
+        });
+
+        // Init
+        document.getElementById('loader').style.opacity = 0;
+        setTimeout(() => document.getElementById('loader').remove(), 1000);
+        animate();
+
+        // Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+    </script>
+</body>
+</html>
